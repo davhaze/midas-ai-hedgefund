@@ -1,0 +1,15 @@
+.env
+.env.local
+.env.*.local
+node_modules
+.git
+.github
+coverage
+tests
+e2e
+playwright-report
+scripts
+*.md
+Dockerfile*
+docker-compose*
+railway.json

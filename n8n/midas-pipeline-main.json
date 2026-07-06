@@ -1,0 +1,249 @@
+{
+  "name": "Midas Pipeline Main",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "TradingView Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "parameters": {
+        "path": "midas-signal",
+        "options": {
+          "rawBody": true
+        },
+        "responseMode": "responseNode"
+      }
+    },
+    {
+      "id": "validate-schema",
+      "name": "Validate Signal",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "parameters": {
+        "functionCode": "const schema = {\n  asset: 'string',\n  direction: ['LONG', 'SHORT'],\n  timeframe: 'string',\n  trend_primary: ['BULLISH', 'BEARISH', 'NEUTRAL'],\n  liquidity_inflection: 'number',\n  std_deviation_price: 'number',\n  institutional_volume: 'number',\n  confidence_score: 'number'\n};\n\nconst signal = $input.first().json.body;\nconst errors = [];\n\nfor (const [key, type] of Object.entries(schema)) {\n  const val = signal[key];\n  if (val === undefined || val === null) {\n    errors.push(`Missing field: ${key}`);\n  } else if (Array.isArray(type) && !type.includes(val)) {\n    errors.push(`Invalid ${key}: ${val}`);\n  } else if (type === 'number' && typeof val !== 'number') {\n    errors.push(`${key} must be number`);\n  }\n}\n\nif (errors.length > 0) {\n  return { error: true, message: errors.join('; ') };\n}\n\nreturn { error: false, signal };"
+      }
+    },
+    {
+      "id": "check-error",
+      "name": "Has Error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [650, 300],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.error }}",
+              "operation": "isNot",
+              "value2": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "data-analyst",
+      "name": "Data & Alpha Analyst",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [850, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/agents/data-analyst",
+        "authentication": "none",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "midasSignal", "value": "={{ $json.signal }}" },
+            { "name": "assetClass", "value": "=CRYPTO" }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "cio",
+      "name": "Chief Investment Officer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1050, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/agents/cio",
+        "sendBody": true,
+        "options": { "timeout": 10000 }
+      }
+    },
+    {
+      "id": "pm-router",
+      "name": "Route to PM",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 2,
+      "position": [1250, 200],
+      "parameters": {
+        "dataType": "string",
+        "value1": "={{ $json.asset_class }}",
+        "rules": [
+          { "value": "CRYPTO", "output": 0 },
+          { "value": "FOREX", "output": 1 },
+          { "value": "INDICES", "output": 2 }
+        ]
+      }
+    },
+    {
+      "id": "pm-crypto",
+      "name": "PM — Cripto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1450, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/agents/pm-crypto",
+        "sendBody": true,
+        "options": { "timeout": 10000 }
+      }
+    },
+    {
+      "id": "pm-forex",
+      "name": "PM — Forex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1450, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/agents/pm-forex",
+        "sendBody": true,
+        "options": { "timeout": 10000 }
+      }
+    },
+    {
+      "id": "pm-indices",
+      "name": "PM — Indices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1450, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/agents/pm-indices",
+        "sendBody": true,
+        "options": { "timeout": 10000 }
+      }
+    },
+    {
+      "id": "risk-sentinel",
+      "name": "RiskSentinel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1650, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/agents/risk-sentinel",
+        "sendBody": true,
+        "options": { "timeout": 5000 }
+      }
+    },
+    {
+      "id": "check-risk",
+      "name": "Risk Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1850, 200],
+      "parameters": {
+        "conditions": {
+          "string": [{
+            "value1": "={{ $json.data?.status }}",
+            "operation": "equal",
+            "value2": "APPROVED"
+          }]
+        }
+      }
+    },
+    {
+      "id": "execution",
+      "name": "Execution Trader",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2050, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/agents/execution-trader",
+        "sendBody": true,
+        "options": { "timeout": 15000 }
+      }
+    },
+    {
+      "id": "publish-room",
+      "name": "Publish to Midas Room",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2250, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXT_PUBLIC_APP_URL }}/api/signals/room",
+        "sendBody": true
+      }
+    },
+    {
+      "id": "log-rejection",
+      "name": "Log Rejection",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [2050, 300],
+      "parameters": {
+        "functionCode": "const rejection = $input.first().json;\nconsole.log('Order rejected by RiskSentinel:', rejection.data?.rejection_reason);\nreturn { status: 'rejected', reason: rejection.data?.rejection_reason };"
+      }
+    },
+    {
+      "id": "error-handler",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [650, 450],
+      "parameters": {
+        "functionCode": "const error = $input.first().json;\nconsole.error('Pipeline error:', error.message);\nreturn { error: true, message: error.message };"
+      }
+    },
+    {
+      "id": "noop",
+      "name": "End",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2450, 100]
+    }
+  ],
+  "connections": {
+    "webhook-trigger": { "main": [[ { "node": "validate-schema", "type": "main", "index": 0 } ]] },
+    "validate-schema": { "main": [[ { "node": "check-error", "type": "main", "index": 0 } ]] },
+    "check-error": {
+      "main": [
+        [ { "node": "data-analyst", "type": "main", "index": 0 } ],
+        [ { "node": "error-handler", "type": "main", "index": 0 } ]
+      ]
+    },
+    "data-analyst": { "main": [[ { "node": "cio", "type": "main", "index": 0 } ]] },
+    "cio": { "main": [[ { "node": "pm-router", "type": "main", "index": 0 } ]] },
+    "pm-router": {
+      "main": [
+        [ { "node": "pm-crypto", "type": "main", "index": 0 } ],
+        [ { "node": "pm-forex", "type": "main", "index": 0 } ],
+        [ { "node": "pm-indices", "type": "main", "index": 0 } ]
+      ]
+    },
+    "pm-crypto": { "main": [[ { "node": "risk-sentinel", "type": "main", "index": 0 } ]] },
+    "pm-forex": { "main": [[ { "node": "risk-sentinel", "type": "main", "index": 0 } ]] },
+    "pm-indices": { "main": [[ { "node": "risk-sentinel", "type": "main", "index": 0 } ]] },
+    "risk-sentinel": { "main": [[ { "node": "check-risk", "type": "main", "index": 0 } ]] },
+    "check-risk": {
+      "main": [
+        [ { "node": "execution", "type": "main", "index": 0 } ],
+        [ { "node": "log-rejection", "type": "main", "index": 0 } ]
+      ]
+    },
+    "execution": { "main": [[ { "node": "publish-room", "type": "main", "index": 0 } ]] },
+    "publish-room": { "main": [[ { "node": "noop", "type": "main", "index": 0 } ]] }
+  }
+}
